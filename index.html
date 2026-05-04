@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Monitor de Sonido</title>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #0b0d14;
+  --surface: #13161f;
+  --surface2: #1c2030;
+  --border: rgba(255,255,255,0.07);
+  --text: #dde3f5;
+  --muted: #5a6480;
+  --accent: #4f9eff;
+  --green: #00e5a0;
+  --yellow: #ffc947;
+  --red: #ff4d6d;
+  --r: 10px;
+}
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── HEADER ── */
+header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 14px 28px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.logo-icon {
+  font-size: 22px;
+  background: linear-gradient(135deg,#4f9eff,#00e5a0);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+header h1 { font-size: 17px; font-weight: 600; letter-spacing: -.3px; }
+.live-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--muted); margin-left: auto;
+  transition: background .3s;
+}
+.live-dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse 1.5s infinite; }
+.live-dot.err { background: var(--red); }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+#live-label { font-size: 12px; color: var(--muted); }
+
+/* ── CONFIG PANEL ── */
+#config-panel {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 16px 28px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.cfg-group { display: flex; flex-direction: column; gap: 5px; min-width: 160px; flex: 1; }
+.cfg-group label { font-size: 11px; color: var(--muted); letter-spacing: .5px; text-transform: uppercase; }
+.cfg-group input {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 13px;
+  padding: 7px 11px;
+  outline: none;
+  transition: border-color .2s;
+}
+.cfg-group input:focus { border-color: var(--accent); }
+.btn-connect {
+  padding: 8px 20px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all .2s;
+  white-space: nowrap;
+}
+.btn-connect:hover { background: #3a8ff0; transform: translateY(-1px); }
+.btn-demo {
+  padding: 8px 16px;
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all .2s;
+  white-space: nowrap;
+}
+.btn-demo:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ── MAIN LAYOUT ── */
+.content {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ── LEFT PANEL ── */
+.left {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  gap: 20px;
+  overflow-y: auto;
+}
+
+/* Gauge */
+.gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.gauge-svg-wrap {
+  position: relative;
+  width: 200px;
+  height: 115px;
+}
+.gauge-svg-wrap svg { width: 100%; height: auto; }
+.gauge-center-val {
+  position: absolute;
+  bottom: 0; left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+}
+.gauge-center-val .val-big {
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
+  display: block;
+}
+.gauge-center-val .val-unit {
+  font-size: 12px;
+  color: var(--muted);
+}
+.gauge-label { font-size: 12px; color: var(--muted); }
+.gauge-level-tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 12px;
+  border-radius: 20px;
+  background: rgba(0,229,160,.12);
+  color: var(--green);
+  border: 1px solid rgba(0,229,160,.25);
+  transition: all .3s;
+}
+
+/* Stats */
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.stat {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 10px 12px;
+}
+.stat .v { font-size: 20px; font-weight: 700; color: var(--accent); }
+.stat .l { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+/* Chart type buttons */
+.section-title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .7px; }
+.chart-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 8px; }
+.cbt {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  padding: 9px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all .2s;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.cbt .ico { font-size: 18px; }
+.cbt:hover { border-color: var(--accent); color: var(--text); }
+.cbt.active { border-color: var(--accent); background: rgba(79,158,255,.12); color: var(--accent); }
+
+/* Controls */
+.controls { display: flex; flex-direction: column; gap: 8px; }
+.ctrl-row { display: flex; align-items: center; justify-content: space-between; }
+.ctrl-row label { font-size: 12px; color: var(--muted); }
+.ctrl-row input[type=range] { width: 110px; }
+.ctrl-row span { font-size: 12px; color: var(--text); min-width: 32px; text-align: right; }
+.btn-clear {
+  width: 100%;
+  padding: 8px;
+  background: rgba(255,77,109,.1);
+  color: var(--red);
+  border: 1px solid rgba(255,77,109,.25);
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all .2s;
+}
+.btn-clear:hover { background: rgba(255,77,109,.2); }
+
+/* ── RIGHT PANEL ── */
+.right {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.chart-header {
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.chart-title { font-size: 14px; font-weight: 600; }
+.chip {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--surface2);
+}
+.chip.green { border-color: rgba(0,229,160,.3); color: var(--green); background: rgba(0,229,160,.08); }
+.chart-area {
+  flex: 1;
+  padding: 20px;
+  position: relative;
+  min-height: 0;
+}
+.chart-canvas-wrap {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+/* scrollbar */
+::-webkit-scrollbar { width: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+@media (max-width: 700px) {
+  .content { grid-template-columns: 1fr; }
+  .left { border-right: none; border-bottom: 1px solid var(--border); }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <span class="logo-icon">🎙</span>
+  <h1>Monitor de Sonido — Tiempo Real</h1>
+  <span id="live-label">Desconectado</span>
+  <div class="live-dot" id="live-dot"></div>
+</header>
+
+<div id="config-panel">
+  <div class="cfg-group" style="min-width:200px">
+    <label>Database URL</label>
+    <input id="dbUrl" type="text" placeholder="https://proyecto-default-rtdb.firebaseio.com" />
+  </div>
+  <div class="cfg-group" style="min-width:120px">
+    <label>API Key</label>
+    <input id="apiKey" type="password" placeholder="AIza..." />
+  </div>
+  <div class="cfg-group" style="min-width:100px">
+    <label>Project ID</label>
+    <input id="projectId" type="text" placeholder="mi-proyecto" />
+  </div>
+  <div class="cfg-group" style="min-width:120px">
+    <label>Ruta del valor</label>
+    <input id="nodePath" type="text" placeholder="sensor/sonido" value="sensor/sonido" />
+  </div>
+  <button class="btn-connect" onclick="conectar()">🔌 Conectar</button>
+  <button class="btn-demo" onclick="iniciarDemo()">🎲 Demo</button>
+</div>
+
+<div class="content">
+
+  <!-- LEFT -->
+  <div class="left">
+
+    <div class="gauge-wrap">
+      <div class="gauge-svg-wrap">
+        <svg viewBox="0 0 200 110" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%"   stop-color="#00e5a0"/>
+              <stop offset="50%"  stop-color="#ffc947"/>
+              <stop offset="100%" stop-color="#ff4d6d"/>
+            </linearGradient>
+          </defs>
+          <!-- Track -->
+          <path d="M 20 100 A 80 80 0 0 1 180 100"
+                fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="14" stroke-linecap="round"/>
+          <!-- Colored arc -->
+          <path id="gauge-arc" d="M 20 100 A 80 80 0 0 1 180 100"
+                fill="none" stroke="url(#gaugeGrad)" stroke-width="14" stroke-linecap="round"
+                stroke-dasharray="251" stroke-dashoffset="251" style="transition:stroke-dashoffset .5s ease"/>
+          <!-- Needle -->
+          <line id="gauge-needle"
+                x1="100" y1="100" x2="100" y2="28"
+                stroke="white" stroke-width="2.5" stroke-linecap="round"
+                transform="rotate(0 100 100)" style="transition:transform .5s ease"/>
+          <circle cx="100" cy="100" r="5" fill="white"/>
+          <!-- Labels -->
+          <text x="18"  y="118" font-size="9" fill="#5a6480" text-anchor="middle">0</text>
+          <text x="100" y="14"  font-size="9" fill="#5a6480" text-anchor="middle">60</text>
+          <text x="182" y="118" font-size="9" fill="#5a6480" text-anchor="middle">120</text>
+        </svg>
+        <div class="gauge-center-val">
+          <span class="val-big" id="gauge-val">–</span>
+          <span class="val-unit">dB</span>
+        </div>
+      </div>
+      <div class="gauge-label">Nivel actual</div>
+      <div class="gauge-level-tag" id="level-tag">Sin señal</div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat"><div class="v" id="s-last">–</div><div class="l">Último</div></div>
+      <div class="stat"><div class="v" id="s-avg">–</div><div class="l">Promedio</div></div>
+      <div class="stat"><div class="v" id="s-min">–</div><div class="l">Mínimo</div></div>
+      <div class="stat"><div class="v" id="s-max">–</div><div class="l">Máximo</div></div>
+    </div>
+
+    <div>
+      <div class="section-title">Tipo de gráfica</div>
+      <div class="chart-btns">
+        <button class="cbt active" onclick="setType('line')"   id="cbt-line">   <span class="ico">📈</span>Línea</button>
+        <button class="cbt"        onclick="setType('bar')"    id="cbt-bar">    <span class="ico">📊</span>Barras</button>
+
+        <button class="cbt"        onclick="setType('area')"   id="cbt-area">   <span class="ico">🏔</span>Área</button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="section-title">Opciones</div>
+      <div class="ctrl-row">
+        <label>Historial (muestras)</label>
+        <input type="range" min="20" max="200" step="10" value="60" id="history-range"
+               oninput="historySize=+this.value; document.getElementById('history-val').textContent=this.value; refreshChart()"/>
+        <span id="history-val">60</span>
+      </div>
+      <div class="ctrl-row">
+        <label>Alerta (dB)</label>
+        <input type="range" min="40" max="120" step="5" value="85" id="alert-range"
+               oninput="alertThreshold=+this.value; document.getElementById('alert-val').textContent=this.value; refreshChart()"/>
+        <span id="alert-val">85</span>
+      </div>
+      <button class="btn-clear" onclick="clearData()">🗑 Limpiar historial</button>
+    </div>
+
+  </div>
+
+  <!-- RIGHT -->
+  <div class="right">
+    <div class="chart-header">
+      <span class="chart-title">Historial de nivel sonoro</span>
+      <span class="chip" id="chip-points">0 muestras</span>
+      <span class="chip green" id="chip-hz">1 Hz</span>
+    </div>
+    <div class="chart-area">
+      <div class="chart-canvas-wrap">
+        <canvas id="mainChart" role="img" aria-label="Gráfica histórica del nivel de sonido del sensor"></canvas>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ── Estado global ── */
+let buffer = [];           // {t, v} — circular buffer de lecturas
+let historySize = 60;
+let alertThreshold = 85;
+let chartType = 'line';
+let chartInstance = null;
+let demoInterval = null;
+let fbListener = null;
+let firebaseApp = null;
+
+/* ── Gauge ── */
+const ARC_LEN = 251;   // longitud total del semicírculo (π × r ≈ 251)
+const DB_MIN = 0, DB_MAX = 120;
+
+function updateGauge(val) {
+  const pct = Math.max(0, Math.min(1, (val - DB_MIN) / (DB_MAX - DB_MIN)));
+
+  // arco
+  const offset = ARC_LEN * (1 - pct);
+  document.getElementById('gauge-arc').style.strokeDashoffset = offset.toFixed(1);
+
+  // aguja: de -90° (izq) a +90° (der)
+  const angle = -90 + pct * 180;
+  document.getElementById('gauge-needle').setAttribute('transform', `rotate(${angle.toFixed(1)} 100 100)`);
+
+  // valor
+  document.getElementById('gauge-val').textContent = val.toFixed(1);
+
+  // etiqueta de nivel
+  const tag = document.getElementById('level-tag');
+  if (val < 40) {
+    tag.textContent = '🔇 Silencio'; tag.style.color='#5a6480'; tag.style.borderColor='rgba(90,100,128,.3)'; tag.style.background='rgba(90,100,128,.08)';
+  } else if (val < 60) {
+    tag.textContent = '🔈 Bajo'; tag.style.color='#00e5a0'; tag.style.borderColor='rgba(0,229,160,.3)'; tag.style.background='rgba(0,229,160,.08)';
+  } else if (val < 75) {
+    tag.textContent = '🔉 Moderado'; tag.style.color='#4f9eff'; tag.style.borderColor='rgba(79,158,255,.3)'; tag.style.background='rgba(79,158,255,.08)';
+  } else if (val < alertThreshold) {
+    tag.textContent = '🔊 Alto'; tag.style.color='#ffc947'; tag.style.borderColor='rgba(255,201,71,.3)'; tag.style.background='rgba(255,201,71,.08)';
+  } else {
+    tag.textContent = '⚠️ Peligroso'; tag.style.color='#ff4d6d'; tag.style.borderColor='rgba(255,77,109,.3)'; tag.style.background='rgba(255,77,109,.08)';
+  }
+}
+
+/* ── Estadísticas ── */
+function updateStats() {
+  const vals = buffer.map(d => d.v);
+  if (!vals.length) return;
+  const last = vals[vals.length-1];
+  const avg  = vals.reduce((a,b)=>a+b,0)/vals.length;
+  const mn   = Math.min(...vals);
+  const mx   = Math.max(...vals);
+  document.getElementById('s-last').textContent = last.toFixed(1);
+  document.getElementById('s-avg').textContent  = avg.toFixed(1);
+  document.getElementById('s-min').textContent  = mn.toFixed(1);
+  document.getElementById('s-max').textContent  = mx.toFixed(1);
+}
+
+/* ── Chart ── */
+function refreshChart() {
+  const slice = buffer.slice(-historySize);
+  const labels = slice.map(d => d.t);
+  const data   = slice.map(d => d.v);
+
+  const isArea   = chartType === 'area';
+  const cjsType  = isArea ? 'line' : chartType;
+
+  const alertLine = {
+    type: 'line',
+    borderColor: 'rgba(255,77,109,0.5)',
+    borderWidth: 1.5,
+    borderDash: [6,4],
+    label: { display: false },
+    yMin: alertThreshold, yMax: alertThreshold,
+  };
+
+  const dataset = {
+    label: 'dB',
+    data,
+    borderColor: '#4f9eff',
+    backgroundColor: isArea ? 'rgba(79,158,255,0.12)' : (chartType === 'bar' ? 'rgba(79,158,255,0.7)' : 'rgba(79,158,255,0.85)'),
+    borderWidth: chartType === 'scatter' ? 0 : 2,
+    pointRadius: chartType === 'scatter' ? 4 : (chartType === 'line' || isArea ? 2 : 0),
+    pointHoverRadius: 5,
+    fill: isArea ? 'origin' : false,
+    tension: 0.35,
+    borderRadius: chartType === 'bar' ? 4 : 0,
+    segment: {
+      borderColor: ctx => ctx.p1.parsed.y >= alertThreshold ? '#ff4d6d' : '#4f9eff',
+      backgroundColor: ctx => isArea ? (ctx.p1.parsed.y >= alertThreshold ? 'rgba(255,77,109,.12)' : 'rgba(79,158,255,.12)') : undefined,
+    },
+    pointBackgroundColor: data.map(v => v >= alertThreshold ? '#ff4d6d' : '#4f9eff'),
+  };
+
+  const scaleCommon = {
+    grid: { color: 'rgba(255,255,255,0.05)' },
+    ticks: { color: 'rgba(255,255,255,0.35)', font: { size: 11 } },
+    border: { color: 'rgba(255,255,255,0.06)' },
+  };
+
+  if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+
+  const ctx = document.getElementById('mainChart');
+  chartInstance = new Chart(ctx, {
+    type: cjsType,
+    data: { labels, datasets: [dataset] },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 0 },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#13161f',
+          borderColor: 'rgba(255,255,255,0.1)',
+          borderWidth: 1,
+          titleColor: '#dde3f5',
+          bodyColor: '#7986a3',
+          padding: 10,
+          callbacks: { label: ctx => `${ctx.parsed.y.toFixed(1)} dB` },
+        },
+        annotation: {
+          annotations: { alertLine }
+        }
+      },
+      scales: {
+        x: { ...scaleCommon, ticks: { ...scaleCommon.ticks, maxTicksLimit: 12, maxRotation: 0 } },
+        y: {
+          ...scaleCommon,
+          min: Math.max(0,  Math.min(...data) - 10),
+          max: Math.min(120, Math.max(...data) + 10),
+          ticks: { ...scaleCommon.ticks, callback: v => v + ' dB' },
+        },
+      },
+    },
+  });
+
+  document.getElementById('chip-points').textContent = `${buffer.length} muestras`;
+}
+
+/* ── Ingesta de dato ── */
+function ingest(val) {
+  const v = parseFloat(val);
+  if (isNaN(v)) return;
+  const now = new Date();
+  const t = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
+  buffer.push({ t, v });
+  if (buffer.length > 500) buffer.shift();
+  updateGauge(v);
+  updateStats();
+  refreshChart();
+}
+
+/* ── Firebase Realtime DB ── */
+function conectar() {
+  const dbUrl     = document.getElementById('dbUrl').value.trim();
+  const apiKey    = document.getElementById('apiKey').value.trim();
+  const projectId = document.getElementById('projectId').value.trim();
+  const nodePath  = document.getElementById('nodePath').value.trim() || 'sensor/sonido';
+
+  if (!dbUrl || !apiKey || !projectId) {
+    alert('Completa Database URL, API Key y Project ID.');
+    return;
+  }
+
+  detenerDemo();
+  if (fbListener) fbListener();   // detach anterior
+  if (firebaseApp) try { firebaseApp.delete(); } catch(e) {}
+
+  try {
+    firebaseApp = firebase.initializeApp({ apiKey, projectId, databaseURL: dbUrl }, 'sensor_app_' + Date.now());
+    const db = firebase.database(firebaseApp);
+    const ref = db.ref(nodePath);
+
+    setLive('loading');
+    fbListener = ref.on('value', snap => {
+      setLive('on');
+      const val = snap.val();
+      if (val !== null) ingest(val);
+    }, err => {
+      setLive('err');
+      console.error(err);
+    });
+  } catch(e) {
+    setLive('err');
+    console.error(e);
+  }
+}
+
+/* ── Demo ── */
+function iniciarDemo() {
+  detenerDemo();
+  if (fbListener) { fbListener(); fbListener = null; }
+  setLive('on');
+  let t = 0;
+  demoInterval = setInterval(() => {
+    const base = 55 + 20 * Math.sin(t * 0.05);
+    const noise = (Math.random() - 0.5) * 18;
+    const spike = Math.random() < 0.05 ? 30 * Math.random() : 0;
+    ingest(Math.max(0, Math.min(120, base + noise + spike)));
+    t++;
+  }, 1000);
+}
+
+function detenerDemo() {
+  if (demoInterval) { clearInterval(demoInterval); demoInterval = null; }
+}
+
+/* ── Helpers ── */
+function setLive(state) {
+  const dot = document.getElementById('live-dot');
+  const lbl = document.getElementById('live-label');
+  dot.className = 'live-dot ' + (state === 'on' ? 'on' : state === 'err' ? 'err' : '');
+  lbl.textContent = state === 'on' ? 'En vivo' : state === 'loading' ? 'Conectando…' : state === 'err' ? 'Error' : 'Desconectado';
+}
+
+function setType(t) {
+  chartType = t;
+  document.querySelectorAll('.cbt').forEach(b => b.classList.remove('active'));
+  document.getElementById('cbt-' + t).classList.add('active');
+  if (buffer.length) refreshChart();
+}
+
+function clearData() {
+  buffer = [];
+  document.getElementById('gauge-val').textContent = '–';
+  document.getElementById('level-tag').textContent = 'Sin señal';
+  ['s-last','s-avg','s-min','s-max'].forEach(id => document.getElementById(id).textContent = '–');
+  if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+  document.getElementById('chip-points').textContent = '0 muestras';
+}
+</script>
+</body>
+</html>
